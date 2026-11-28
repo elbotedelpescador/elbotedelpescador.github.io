@@ -84,8 +84,8 @@
     position: absolute; right: 7px; top: 50%; translate: 0 -50%; width: 34px; height: 34px;
     border: 0; border-radius: 50%; background: var(--fondo); color: var(--tenue); cursor: pointer; font-size: 20px;
   }
-  /* Categorías: en el celular, botón que despliega la lista vertical;
-     en pantallas anchas, todas a la vista. */
+  /* Categorías: botón que despliega la lista (vertical en el celular,
+     botoncitos en la PC). */
   .cat-boton {
     display: flex; align-items: center; gap: 10px; width: 100%; max-width: 720px; margin: 10px auto 0;
     height: 44px; padding: 0 16px; border-radius: 999px; border: 1.5px solid var(--linea);
@@ -111,11 +111,12 @@
   .chip span { color: var(--tenue); font-size: 13px; background: var(--fondo); border-radius: 999px; padding: 2px 9px; }
   .chip[aria-pressed="true"] { background: #fff3e2; color: var(--acento); font-weight: 700; }
   .chip[aria-pressed="true"] span { background: var(--naranja); color: #fff; }
+  /* En la PC también se despliegan con el botón (pedido 28/11/2026: a la vista
+     ocupaban media pantalla); abiertas se ven como botoncitos en un panel. */
   @media (min-width: 900px) {
-    .cat-boton { display: none; }
     .chips {
-      display: flex; flex-direction: row; flex-wrap: wrap; justify-content: center; gap: 8px; max-width: 1100px;
-      margin: 12px auto 0; background: none; border: 0; box-shadow: none; max-height: none; overflow: visible;
+      flex-direction: row; flex-wrap: wrap; justify-content: center; gap: 8px; max-width: 900px;
+      margin: 8px auto 0; padding: 14px; max-height: 70vh;
     }
     .chip {
       width: auto; border: 1.5px solid var(--linea); border-radius: 999px; background: var(--papel);
@@ -159,6 +160,12 @@
     position: absolute; left: 6px; top: 6px; z-index: 1; background: var(--naranja); color: #fff;
     font-size: 11px; font-weight: 700; letter-spacing: .06em; border-radius: 999px; padding: 3px 9px; pointer-events: none;
   }
+  /* Recién llegados (28/11/2026): NUEVO = primera vez en el local, VOLVIÓ = reingreso. */
+  .etiqueta-nuevo, .etiqueta-volvio {
+    position: absolute; left: 6px; top: 6px; z-index: 1; color: #fff; background: var(--tinta);
+    font-size: 11px; font-weight: 700; letter-spacing: .06em; border-radius: 999px; padding: 3px 9px; pointer-events: none;
+  }
+  .etiqueta-volvio { background: var(--acento); }
   .collage { width: 100%; height: 100%; display: grid; grid-template-columns: 1fr 1fr; gap: 2px; padding: 4px; }
   .collage.n2 { grid-template-rows: 1fr; align-content: center; }
   .collage.n2 img { aspect-ratio: 1 / 2; }
@@ -288,8 +295,13 @@
     <h2 class="seccion-titulo">Promociones</h2>
     <ul class="grilla" id="grilla-promos"></ul>
     <button class="boton claro mas" id="todas-promos" hidden>Ver todas las promociones</button>
-    <h2 class="seccion-titulo">Todos los productos</h2>
   </section>
+  <section class="seccion-promos" id="nuevos" hidden>
+    <h2 class="seccion-titulo">Recién llegados</h2>
+    <ul class="grilla" id="grilla-nuevos"></ul>
+    <button class="boton claro mas" id="todos-nuevos" hidden>Ver todos los recién llegados</button>
+  </section>
+  <h2 class="seccion-titulo" id="titulo-todos" hidden>Todos los productos</h2>
   <p class="contador" id="contador">Cargando catálogo…</p>
   <ul class="grilla" id="grilla"></ul>
   <button class="boton claro mas" id="mas" hidden>Ver más productos</button>
@@ -388,11 +400,16 @@
     return s;
   }
 
+  // "Recién llegados" no es una categoría del ERP: son los que entraron con una
+  // compra en los últimos 15 días y venían sin stock (campo "novedad").
+  const RECIEN = "Recién llegados";
+  const porFechaNovedad = (a, b) => (b.novedad_fecha || "").localeCompare(a.novedad_fecha || "");
   function filtrar() {
     const palabras = normal(estado.q).split(/\s+/).filter(Boolean);
     estado.lista = estado.datos.productos.filter((p) =>
-      (!estado.categoria || p.categoria === estado.categoria) &&
+      (!estado.categoria || (estado.categoria === RECIEN ? !!p.novedad : p.categoria === estado.categoria)) &&
       palabras.every((w) => p._texto.includes(w)));
+    if (estado.categoria === RECIEN) estado.lista.sort(porFechaNovedad);
   }
 
   const PROMOS_PORTADA = 6;
@@ -412,7 +429,11 @@
     estado.datos.productos.forEach((p) => { cuenta[p.categoria] = (cuenta[p.categoria] || 0) + 1; });
     const chips = $("chips");
     chips.replaceChildren();
-    [["", "Todo", estado.datos.productos.length], ...estado.datos.categorias.map((c) => [c, c, cuenta[c] || 0])]
+    const nuevos = estado.datos.productos.filter((p) => p.novedad).length;
+    const lista = estado.datos.categorias.map((c) => [c, c, cuenta[c] || 0]);
+    // Después de Promociones (o al principio si no hay promos).
+    if (nuevos) lista.splice(lista.length && lista[0][0] === "Promociones" ? 1 : 0, 0, [RECIEN, RECIEN, nuevos]);
+    [["", "Todo", estado.datos.productos.length], ...lista]
       .forEach(([valor, texto, n]) => {
         const b = el("button", "chip", texto);
         b.append(el("span", "", n));
@@ -439,6 +460,8 @@
       f.append(c);
     } else f.append(fotoO(p));
     if (p.promo) f.append(el("span", "etiqueta-promo", "PROMO"));
+    else if (p.novedad === "nuevo") f.append(el("span", "etiqueta-nuevo", "NUEVO"));
+    else if (p.novedad === "reingreso") f.append(el("span", "etiqueta-volvio", "VOLVIÓ"));
     if (p.fotos && p.fotos.length && !p.promo) {
       const c = el("span", "cant-fotos");
       c.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 7h3l2-3h6l2 3h3v12H4z"/><circle cx="12" cy="13" r="3.5"/></svg>';
@@ -470,6 +493,15 @@
       $("todas-promos").textContent = `Ver las ${promos.length} promociones`;
       estado.lista = estado.lista.filter((p) => !p.promo);
     }
+    // Recién llegados, debajo de las promos (decisión del dueño 28/11/2026).
+    const nuevos = estado.datos.productos.filter((p) => p.novedad && !p.promo).sort(porFechaNovedad);
+    $("nuevos").hidden = !(portada && nuevos.length);
+    if (portada && nuevos.length) {
+      $("grilla-nuevos").replaceChildren(...nuevos.slice(0, PROMOS_PORTADA).map(tarjeta));
+      $("todos-nuevos").hidden = nuevos.length <= PROMOS_PORTADA;
+      $("todos-nuevos").textContent = `Ver los ${nuevos.length} recién llegados`;
+    }
+    $("titulo-todos").hidden = $("promos").hidden && $("nuevos").hidden;
     const n = estado.lista.length;
     $("contador").textContent = n === 1 ? "1 producto" : `${n.toLocaleString("es-AR")} productos`;
     const grilla = $("grilla");
@@ -548,6 +580,7 @@
     const d = $("ficha-datos");
     d.replaceChildren(el("span", "", p.categoria));
     if (p.sku) d.append(el("span", "", "Código: " + p.sku));
+    if (p.novedad && !p.promo) d.append(el("span", "", p.novedad === "nuevo" ? "Recién llegado" : "Volvió"));
     $("ficha-caract").textContent = p.caracteristicas;
     $("ficha-caract").hidden = !p.caracteristicas;
     const link = linkWhatsapp(`Hola, quiero consultar por ${p.promo ? "la promo " : ""}${p.nombre}${p.sku ? ` (SKU ${p.sku})` : ""}`);
@@ -607,6 +640,7 @@
   $("pie").addEventListener("click", (e) => { if (e.target.closest("a[href*='wa.me']")) contar("wsp", "(general)"); });
   $("mas").onclick = () => { estado.mostrados += POR_TANDA; actualizar(); };
   $("todas-promos").onclick = () => elegirCategoria("Promociones", "Promociones");
+  $("todos-nuevos").onclick = () => elegirCategoria(RECIEN, RECIEN);
   $("ficha").addEventListener("close", () => {
     if (location.hash) history.replaceState(null, "", location.pathname + location.search);
   });
