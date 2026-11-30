@@ -411,10 +411,11 @@
       palabras.every((w) => p._texto.includes(w)));
     if (estado.categoria === RECIEN) estado.lista.sort(porFechaNovedad);
     else if (palabras.length) {
-      // Primero los que tienen la palabra en el nombre, después marca/categoría/código,
+      // Primero los que tienen una palabra del nombre que EMPIEZA con lo buscado ("rana" antes que
+      // "piraña"), después los que la tienen en cualquier parte del nombre, después marca/categoría/código,
       // y al final los que sólo la nombran en las características ("ideal para tararira").
       const puntos = (p) => palabras.reduce((t, w) =>
-        t + (p._nombre.includes(w) ? 3 : p._datos.includes(w) ? 2 : 1), 0);
+        t + ((" " + p._nombre).includes(" " + w) ? 4 : p._nombre.includes(w) ? 3 : p._datos.includes(w) ? 2 : 1), 0);
       estado.lista = estado.lista.map((p, i) => [puntos(p), i, p])
         .sort((a, b) => b[0] - a[0] || a[1] - b[1]).map((x) => x[2]);
     }
