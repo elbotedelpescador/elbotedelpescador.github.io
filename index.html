@@ -410,6 +410,14 @@
       (!estado.categoria || (estado.categoria === RECIEN ? !!p.novedad : p.categoria === estado.categoria)) &&
       palabras.every((w) => p._texto.includes(w)));
     if (estado.categoria === RECIEN) estado.lista.sort(porFechaNovedad);
+    else if (palabras.length) {
+      // Primero los que tienen la palabra en el nombre, después marca/categoría/código,
+      // y al final los que sólo la nombran en las características ("ideal para tararira").
+      const puntos = (p) => palabras.reduce((t, w) =>
+        t + (p._nombre.includes(w) ? 3 : p._datos.includes(w) ? 2 : 1), 0);
+      estado.lista = estado.lista.map((p, i) => [puntos(p), i, p])
+        .sort((a, b) => b[0] - a[0] || a[1] - b[1]).map((x) => x[2]);
+    }
   }
 
   const PROMOS_PORTADA = 6;
@@ -653,7 +661,11 @@
   fetch("datos.json", { cache: "no-cache" })
     .then((r) => r.json())
     .then((datos) => {
-      datos.productos.forEach((p) => { p._texto = normal([p.nombre, p.marca, p.sku, p.categoria, p.caracteristicas].join(" ")); });
+      datos.productos.forEach((p) => {
+        p._texto = normal([p.nombre, p.marca, p.sku, p.categoria, p.caracteristicas].join(" "));
+        p._nombre = normal(p.nombre);
+        p._datos = normal([p.marca, p.sku, p.categoria].join(" "));
+      });
       estado.datos = datos;
       const fl = $("flotante"), link = linkWhatsapp("Hola, quería hacer una consulta");
       if (link) { fl.href = link; fl.hidden = false; }
