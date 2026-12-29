@@ -185,6 +185,7 @@
   .sku { margin-top: auto; padding-top: 5px; font-size: 11.5px; color: var(--tenue); }
   .vacio { text-align: center; color: var(--tenue); padding: 40px 10px; display: flex; flex-direction: column; gap: 4px; align-items: center; }
   .vacio .boton { margin-top: 12px; }
+  .vacio.parecido { padding: 14px 10px 18px; }
   .mas { display: block; margin: 20px auto 0; }
 
   .boton {
@@ -386,7 +387,7 @@
       const q = normal(estado.q).trim().replace(/\s+/g, " ");
       if (q.length < 3 || q === ultimaBusqueda) return;
       ultimaBusqueda = q;
-      contar("busqueda", q, estado.lista.length);
+      contar("busqueda", q, estado.parecido ? 0 : estado.lista.length);  // lo parecido no cuenta como encontrado
     }, 1500);
   }
 
@@ -412,18 +413,99 @@
   // compra en los últimos 15 días y venían sin stock (campo "novedad").
   const RECIEN = "Recién llegados";
   const porFechaNovedad = (a, b) => (b.novedad_fecha || "").localeCompare(a.novedad_fecha || "");
+
+  // === BUSCADOR (29/12/2026) ===
+  // Entiende plurales ("cañas telescópicas"), saltea palabras de relleno ("para", "de") y,
+  // si no hay nada, ofrece lo más parecido ("cuello vuff" → "cuello buff").
+  const RELLENO = new Set("a al con de del el en la las lo los o para por que un una unos unas y".split(" "));
+  function palabrasBuscadas(q) {
+    const todas = normal(q).split(/[\s,;]+/).filter(Boolean);
+    const utiles = todas.filter((w) => !RELLENO.has(w));
+    return utiles.length ? utiles : todas;
+  }
+  // La palabra y sus singulares posibles. Los códigos y medidas (con números) no se tocan.
+  function formas(w) {
+    if (w.length < 4 || /\d/.test(w) || !w.endsWith("s")) return [w];
+    const f = [w, w.slice(0, -1)];
+    if (/[^aeiou]es$/.test(w)) f.push(w.endsWith("ces") ? w.slice(0, -3) + "z" : w.slice(0, -2));
+    return f;
+  }
+  // Las formas cortas ("luz", "red") sólo valen como palabra entera; si no, "redes" traería "redondo".
+  const tiene = (texto, w) => formas(w).some((f) =>
+    f !== w && f.length < 4 ? (" " + texto.replace(/[^a-z0-9]+/g, " ") + " ").includes(" " + f + " ") : texto.includes(f));
+  const empieza = (texto, w) => formas(w).some((f) => f.length >= 3 || f === w ? (" " + texto).includes(" " + f) : false);
+  // Letras que suenan igual y se confunden al escribir.
+  const sonido = (w) => w.replace(/v/g, "b").replace(/c(?=[ei])|z/g, "s").replace(/qu(?=[ei])|c(?!h)/g, "k")
+    .replace(/ll/g, "y").replace(/(^|[^c])h/g, "$1").replace(/(.)\1+/g, "$1");
+  function distancia(a, b, max) {
+    if (Math.abs(a.length - b.length) > max) return max + 1;
+    let ant = Array.from({ length: b.length + 1 }, (_, j) => j);
+    for (let i = 1; i <= a.length; i++) {
+      const fila = [i];
+      for (let j = 1; j <= b.length; j++)
+        fila[j] = Math.min(ant[j] + 1, fila[j - 1] + 1, ant[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (Math.min(...fila) > max) return max + 1;
+      ant = fila;
+    }
+    return ant[b.length];
+  }
+  let vocabulario = null;
+  function palabraParecida(w, productos) {
+    if (w.length < 4 || /\d/.test(w)) return null;
+    if (!vocabulario) {
+      vocabulario = new Map();
+      productos.forEach((p) => new Set(p._texto.match(/[a-z]{4,}/g) || []).forEach((v) =>
+        vocabulario.set(v, (vocabulario.get(v) || 0) + 1)));
+    }
+    const max = w.length >= 11 ? 2 : w.length >= 5 ? 1 : 0;
+    const buscadas = formas(w).filter((f) => f.length >= 4).map(sonido);
+    let mejor = null, dMejor = max + 1, nMejor = 0;
+    vocabulario.forEach((n, v) => {
+      const sv = sonido(v);
+      const d = Math.min(...buscadas.map((b) => distancia(b, sv, max)));
+      if (d < dMejor || (d === dMejor && d <= max && n > nMejor)) { mejor = v; dMejor = d; nMejor = n; }
+    });
+    return mejor;
+  }
+  // Devuelve { palabras, lista, parecido }: "parecido" es null si se encontró tal cual, o lo que
+  // se buscó en su lugar cuando no había nada.
+  function buscar(productos, q) {
+    const palabras = palabrasBuscadas(q);
+    const con = (ws) => productos.filter((p) => ws.every((w) => tiene(p._texto, w)));
+    const lista = con(palabras);
+    if (lista.length || !palabras.length) return { palabras, lista, parecido: null };
+    const nada = { palabras, lista, parecido: null };
+    const cambiadas = palabras.map((w) => productos.some((p) => tiene(p._texto, w)) ? w : palabraParecida(w, productos));
+    const quedan = cambiadas.filter(Boolean);
+    if (!quedan.length) return nada;
+    const otra = con(quedan);
+    // Para el aviso: la palabra con su ñ y sus tildes, como la escribió el cliente o como está en el producto.
+    const escrita = (w) => [q, ...productos.filter((p) => p._texto.includes(w)).slice(0, 1)
+      .map((p) => [p.nombre, p.marca, p.categoria, p.caracteristicas].join(" "))].join(" ").toLowerCase()
+      .split(/[^a-z0-9ñáéíóúü]+/).find((x) => normal(x) === w) || w;
+    const aviso = (ws) => ws.map(escrita).join(" ");
+    if (otra.length) return { palabras: quedan, lista: otra, parecido: aviso(quedan) };
+    // Ningún producto tiene todas las palabras: los que tienen más de una, o si no la más rara.
+    const cuantas = (p) => quedan.reduce((t, w) => t + (tiene(p._texto, w) ? 1 : 0), 0);
+    const max = productos.reduce((m, p) => Math.max(m, cuantas(p)), 0);
+    if (max > 1) return { palabras: quedan, lista: productos.filter((p) => cuantas(p) === max), parecido: aviso(quedan) };
+    const rara = quedan.map((w) => [w, con([w])]).sort((a, b) => a[1].length - b[1].length)[0];
+    return { palabras: [rara[0]], lista: rara[1], parecido: aviso([rara[0]]) };
+  }
+  // === FIN BUSCADOR ===
+
   function filtrar() {
-    const palabras = normal(estado.q).split(/\s+/).filter(Boolean);
-    estado.lista = estado.datos.productos.filter((p) =>
-      (!estado.categoria || (estado.categoria === RECIEN ? !!p.novedad : p.categoria === estado.categoria)) &&
-      palabras.every((w) => p._texto.includes(w)));
+    const { palabras, lista, parecido } = buscar(estado.datos.productos, estado.q);
+    estado.lista = lista.filter((p) =>
+      !estado.categoria || (estado.categoria === RECIEN ? !!p.novedad : p.categoria === estado.categoria));
+    estado.parecido = parecido;
     if (estado.categoria === RECIEN) estado.lista.sort(porFechaNovedad);
     else if (palabras.length) {
       // Primero los que tienen una palabra del nombre que EMPIEZA con lo buscado ("rana" antes que
       // "piraña"), después los que la tienen en cualquier parte del nombre, después marca/categoría/código,
       // y al final los que sólo la nombran en las características ("ideal para tararira").
       const puntos = (p) => palabras.reduce((t, w) =>
-        t + ((" " + p._nombre).includes(" " + w) ? 4 : p._nombre.includes(w) ? 3 : p._datos.includes(w) ? 2 : 1), 0);
+        t + (empieza(p._nombre, w) ? 4 : tiene(p._nombre, w) ? 3 : tiene(p._datos, w) ? 2 : tiene(p._texto, w) ? 1 : 0), 0);
       estado.lista = estado.lista.map((p, i) => [puntos(p), i, p])
         .sort((a, b) => b[0] - a[0] || a[1] - b[1]).map((x) => x[2]);
     }
@@ -530,6 +612,19 @@
     const grilla = $("grilla");
     grilla.replaceChildren(...estado.lista.slice(0, estado.mostrados).map(tarjeta));
     $("mas").hidden = estado.mostrados >= n;
+    if (n && estado.parecido) {
+      const v = el("li", "vacio parecido");
+      v.style.gridColumn = "1 / -1";
+      v.append(el("div", "", `No encontramos «${estado.q.trim()}».`),
+               el("div", "", `Te mostramos lo más parecido: «${estado.parecido}».`));
+      const link = linkWhatsapp(`Hola, quiero consultar si tienen: ${estado.q.trim()}`);
+      if (link) {
+        const a = el("a", "boton wsp", "Consultar por WhatsApp");
+        a.href = link; a.target = "_blank"; a.rel = "noopener";
+        v.append(a);
+      }
+      grilla.prepend(v);
+    }
     if (!n) {
       const v = el("li", "vacio");
       v.style.gridColumn = "1 / -1";
